@@ -60,7 +60,7 @@ server:
 
 ```bash
 moon check --deny-warn   # clean
-moon test                # Total tests: 91, passed: 91
+moon test                # Total tests: 95, passed: 95
 ```
 
 ### 2. Start Qdrant
@@ -143,7 +143,7 @@ The repository ships two GitHub Actions workflows that run on every push:
 
 | Workflow | What it does | Status |
 |---|---|---|
-| `Check and Test` | `moon check --deny-warn` + 91 unit tests on ubuntu / macOS / Windows | [![Check and Test](https://github.com/yuzhiblue/moon-qdrant/actions/workflows/check.yml/badge.svg)](https://github.com/yuzhiblue/moon-qdrant/actions/workflows/check.yml) |
+| `Check and Test` | `moon check --deny-warn` + 95 unit tests on ubuntu / macOS / Windows | [![Check and Test](https://github.com/yuzhiblue/moon-qdrant/actions/workflows/check.yml/badge.svg)](https://github.com/yuzhiblue/moon-qdrant/actions/workflows/check.yml) |
 | `Integration (real Qdrant)` | matrix over `qdrant/qdrant:v1.15.5` and `v1.20.2`; on each runs the `integration_check`, the demo and the multi-tenant hybrid case end to end | [![Integration (real Qdrant)](https://github.com/yuzhiblue/moon-qdrant/actions/workflows/integration.yml/badge.svg)](https://github.com/yuzhiblue/moon-qdrant/actions/workflows/integration.yml) |
 
 Both are green on `main`. The integration workflow is what caught and fixed
@@ -165,7 +165,7 @@ verified against a live server, not just mocked.
 
 ## Package
 
-`yuzhiblue/moon-qdrant` is published on mooncakes.io (latest: `0.8.2`):
+`yuzhiblue/moon-qdrant` is published on mooncakes.io (latest: `0.8.3`):
 
 ```bash
 moon add yuzhiblue/moon-qdrant

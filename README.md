@@ -35,10 +35,12 @@ After subtracting that overlap, the net contribution is:
    mandatory `tenant_id` condition and verifies returned payloads, so a
    provider that silently ignores a filter cannot leak another tenant's data.
 3. **A stable cross-channel result contract** (`RankedHit`) with total
-   ordering, one RRF contribution per channel even for duplicate ids,
-   score/payload pairing from the same hit, and business-key deduplication
-   (`dedupe_hits`). The RRF arithmetic itself is standard and is not claimed
-   as a novel algorithm.
+   ordering, joins by a payload business key (point ids are only unique
+   within one collection), one RRF contribution per channel even for
+   duplicate documents, id/score/payload pairing from the same hit, and
+   business-key deduplication (`dedupe_hits`) for lists built outside fusion.
+   The RRF arithmetic itself is standard and is not claimed as a novel
+   algorithm.
 4. **Bounded I/O helpers** (`chunk_points`, `scroll_all`) with an explicit
    page bound and repeated-offset detection.
 5. **Exact `u64` wire handling** for point ids and peer ids, including ids
@@ -65,7 +67,7 @@ boundary:
 | RRF inside one Query API call | yes (`fusion: "rrf"`) | not used |
 | RRF across independent collections, queries or providers | not one request | `rrf_fuse` |
 | Tenant condition and verification of returned payloads | filter only | `TenantScope` injects **and** verifies |
-| Business-document deduplication across channels | no | `dedupe_hits` |
+| Business-document identity across channels | no | `rrf_fuse` join key + `dedupe_hits` |
 | Batch-size bound, all-page accumulation | one page at a time | `chunk_points`, `scroll_all` |
 | Exact `u64` ids / peer ids over JSON | wire-defined | `Int64` plus textual `repr` |
 
@@ -98,14 +100,15 @@ cannot decide the answer.
 
 **Client fusion** (`rrf_fuse`, k=60, limit=5)
 - input: the two ranked lists above
+- hits join by `doc_id`: point ids 4 and 6 both carry `kb-004`, so they fuse
+  into one hit with two contributions instead of two competing documents
 - output (RRF score): `kb-004` (0.032018, 2 sources), `kb-002` (0.032002,
-  2 sources), `kb-004` duplicate (0.031514, 2 sources), `kb-001` (0.016393,
-  1 source), `kb-003` (0.015873, 1 source)
+  2 sources), `kb-001` (0.016393, 1 source), `kb-003` (0.015873, 1 source)
 
 **Tenant guard + deduplication**
 - input: fused list plus a foreign-tenant document
-- output: the foreign document is dropped; the two `kb-004` copies collapse
-  into one
+- output: the foreign document is dropped; `dedupe_hits` stays available for
+  callers that assemble lists outside `rrf_fuse`
 
 ## Install
 
@@ -397,7 +400,11 @@ server-side RRF inside a single Query API call. The following work happens in
 
 - `rrf_fuse` — rank fusion of several independently produced lists; the
   arithmetic is standard RRF, the contribution here is the cross-channel
-  `RankedHit` contract and its deterministic, duplication-safe accounting
+  `RankedHit` contract and its deterministic, duplication-safe accounting.
+  Hits are joined by a payload business key (`key`, default `doc_id`) and
+  point ids are scoped by channel, so two collections cannot be merged just
+  because they use the same id. Input lists are never mutated, so fusing the
+  same channels twice gives the same scores
 - `dedupe_hits` — keep the best hit per business document id (payload key)
 - `TenantScope` — inject a mandatory tenant condition and verify returned
   payloads, so a provider that ignores filters cannot leak another tenant's data

@@ -51,9 +51,40 @@ fn better(a : RankedHit, b : RankedHit) -> Bool {
     true
   } else if a.score < b.score {
     false
+  } else if a.id < b.id {
+    true
+  } else if a.id > b.id {
+    false
   } else {
-    a.id < b.id
+    // Two collections may use the same point id for different documents.
+    // Fall back to the fusion identity so the order stays total.
+    a.fusion_key() < b.fusion_key()
   }
+}
+
+///|
+/// Identity of a hit across retrieval channels.
+///
+/// Qdrant point ids are unique inside one collection only, so using the raw
+/// id as a fusion key silently merges two different documents that happen to
+/// share an id in different collections. A payload business key (default
+/// `doc_id`) is collection-independent and is the only safe cross-channel
+/// identity. When a hit has no usable business key, its id is scoped by the
+/// channel name so different channels can never be collapsed by accident.
+fn RankedHit::fusion_key(self : RankedHit, key~ : String = "doc_id") -> String {
+  match self.payload {
+    Some(Object(m)) =>
+      match m.get(key) {
+        Some(v) => "doc:" + v.stringify()
+        None => self.point_key()
+      }
+    _ => self.point_key()
+  }
+}
+
+///|
+fn RankedHit::point_key(self : RankedHit) -> String {
+  "point:" + self.source_name() + ":" + self.id.to_string()
 }
 
 ///|
@@ -65,23 +96,33 @@ fn better(a : RankedHit, b : RankedHit) -> Bool {
 /// returned by each channel; it is deliberately not the server's own fusion
 /// API, because these channels may be different collections, filters, or
 /// even different VectorProvider implementations.
+///
+/// Hits are joined by `fusion_key`, not by raw point id: the same document
+/// may have different ids in different collections, and different documents
+/// may share an id. `key` selects the payload business key used for joining.
 pub fn rrf_fuse(
   channels : Array[Array[RankedHit]],
   k~ : Int32 = 60,
   limit~ : Int32 = 20,
+  key~ : String = "doc_id",
 ) -> Array[RankedHit] raise {
   if k < 0 || limit < 0 {
     raise Failure("rrf_fuse: k and limit must be non-negative")
   }
-  let acc : Map[Int64, RankedHit] = Map([])
+  let acc : Map[String, RankedHit] = Map([])
   for channel in channels {
     let mut rank = 0
     for hit in channel {
       rank = rank + 1
       let contribution = 1.0 / (k.to_double() + rank.to_double())
-      match acc.get(hit.id) {
+      let ident = hit.fusion_key(key~)
+      match acc.get(ident) {
         Some(prev) => {
-          let sources = prev.sources
+          // Arrays are references in MoonBit. Work on a copy: pushing a
+          // source into the accumulator used to mutate the caller's own
+          // RankedHit, so fusing the same channels twice gave a different
+          // (smaller) score on the second call.
+          let sources = prev.sources.copy()
           let source = hit.source_name()
           let first_from_source = !sources.contains(source)
           if first_from_source {
@@ -89,7 +130,7 @@ pub fn rrf_fuse(
           }
           let higher_score = hit.score > prev.score
           // One contribution per channel even when a channel returns the
-          // same id twice (a merged list can contain duplicates).
+          // same document twice (a merged list can contain duplicates).
           let next_rrf = if first_from_source {
             prev.rrf_score + contribution
           } else {
@@ -104,8 +145,12 @@ pub fn rrf_fuse(
           } else {
             prev.payload
           }
-          acc[hit.id] = {
-            id: prev.id,
+          acc[ident] = {
+            id: if higher_score {
+              hit.id
+            } else {
+              prev.id
+            },
             score: next_score,
             rrf_score: next_rrf,
             sources,
@@ -113,19 +158,19 @@ pub fn rrf_fuse(
           }
         }
         None =>
-          acc[hit.id] = {
+          acc[ident] = {
             id: hit.id,
             score: hit.score,
             rrf_score: contribution,
-            sources: hit.sources,
+            sources: hit.sources.copy(),
             payload: hit.payload,
           }
       }
     }
   }
   let hits : Array[RankedHit] = []
-  for id in acc.keys() {
-    hits.push(acc[id])
+  for ident in acc.keys() {
+    hits.push(acc[ident])
   }
   hits.sort_by((a, b) => {
     if better(a, b) {

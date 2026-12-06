@@ -260,8 +260,8 @@ async fn run(base : String) -> Unit {
   print_channel("semantic (input: vector [0.1,0.2,0.3,0.4])", semantic)
   print_channel("lexical (input: terms [retrieval, recall])", lexical)
 
-  // Client-side fusion of two independently ranked lists, then tenant
-  // verification and business-key deduplication.
+  // Client-side fusion of two independently ranked lists (joined by doc_id),
+  // then tenant verification and business-key deduplication.
   let fused = @moon_qdrant.rrf_fuse([semantic, lexical], k=60, limit=5)
   print_channel("fused (RRF k=60)", fused)
   let guarded = scope.filter_hits(fused)

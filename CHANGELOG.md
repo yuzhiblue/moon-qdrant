@@ -4,6 +4,28 @@ All notable changes to moon-qdrant are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.3] - 2026-12-06
+
+### Fixed
+
+- **`rrf_fuse` no longer merges different documents that share a point id.**
+  Point ids are unique inside one collection, but channels may come from
+  different collections. Hits now join by a payload business key (default
+  `doc_id`, configurable with `key`); hits without one are scoped by channel
+  name and id. The same document with different ids in two collections is
+  still fused, and its id, score and payload now come from the same copy.
+- **`rrf_fuse` is now repeatable.** It no longer stores and mutates the
+  caller's `sources` array in place, so fusing the same channels twice gives
+  identical RRF scores and the input `RankedHit`s stay unchanged. The total
+  order also falls back to the fusion identity when two collections use the
+  same point id for different documents.
+
+### Added
+
+- Four regression tests for cross-collection id collisions, reuse
+  idempotency, custom business keys and stable ordering of same-id documents
+  (95 unit tests total).
+
 ## [0.8.2] - 2026-11-27
 
 ### Changed

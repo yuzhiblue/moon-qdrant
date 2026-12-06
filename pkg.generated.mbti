@@ -47,7 +47,7 @@ pub fn peer_id_to_json(String) -> @json.Json
 
 pub fn point_ids_to_json(Array[Int64]) -> @json.Json
 
-pub fn rrf_fuse(Array[Array[RankedHit]], k? : Int32, limit? : Int32) -> Array[RankedHit] raise
+pub fn rrf_fuse(Array[Array[RankedHit]], k? : Int32, limit? : Int32, key? : String) -> Array[RankedHit] raise
 
 pub async fn scroll_all(QdrantClient, String, page_size? : Int32, max_pages? : Int32, filter? : Filter?) -> Array[PointStruct]
 
