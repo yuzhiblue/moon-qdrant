@@ -872,7 +872,10 @@ test "collection update wraps dense vector params under the empty name" {
 ///|
 test "url_encode passes unreserved characters through" {
   assert_eq("demo_collection-2", @moon-qdrant.url_encode("demo_collection-2"))
-  assert_eq("a.b~c", @moon-qdrant.url_encode("a.b~c"))
+  // '.' is percent-encoded because a literal "."/".." path segment would be
+  // removed by the URL parser and hit the wrong endpoint.
+  assert_eq("a%2Eb~c", @moon-qdrant.url_encode("a.b~c"))
+  assert_eq("%2E%2E", @moon-qdrant.url_encode(".."))
 }
 
 ///|
@@ -1787,4 +1790,84 @@ test "point struct parses responses that omit vector and payload" {
     Some(p) => assert_true(p.id == 3L && p.vector.is_empty())
     None => fail("expected a point with a null vector")
   }
+}
+
+///|
+test "parse_int64 accepts Int64::min" {
+  assert_true(
+    @moon-qdrant.parse_int64("-9223372036854775808")
+    is Some(-9223372036854775808L),
+  )
+  assert_true(@moon-qdrant.parse_int64("-9223372036854775809") is None)
+}
+
+///|
+test "int64_of_json rejects out-of-range exponent numbers" {
+  // 1e19 has no decimal repr; Double::to_int64 saturates to Int64::max,
+  // which would silently turn an invalid id into a real point.
+  assert_true(@moon-qdrant.int64_of_json(@json.parse("1e19")) is None)
+  assert_true(@moon-qdrant.int64_of_json(@json.parse("-1e19")) is None)
+  // 2^63 itself rounds to the same Double as the max literal; it must be
+  // rejected too instead of saturating to Int64::max.
+  assert_true(
+    @moon-qdrant.int64_of_json(@json.parse("9.223372036854776e18")) is None,
+  )
+  assert_true(
+    @moon-qdrant.int64_of_json(@json.parse("1e18"))
+    is Some(1000000000000000000L),
+  )
+}
+
+///|
+test "u64_text_of_json rejects out-of-range exponent numbers" {
+  assert_true(@moon-qdrant.u64_text_of_json(@json.parse("1e19")) is None)
+  assert_true(
+    @moon-qdrant.u64_text_of_json(@json.parse("1e18"))
+    is Some("1000000000000000000"),
+  )
+  assert_true(
+    @moon-qdrant.u64_text_of_json(exact_num("18446744073709551615"))
+    is Some("18446744073709551615"),
+  )
+}
+
+///|
+test "VectorParams::from_json rejects a fractional or negative size" {
+  let fractional : Json = { "size": 4.9, "distance": "Cosine" }
+  assert_true(@moon-qdrant.VectorParams::from_json(fractional) is None)
+  let negative : Json = { "size": -1, "distance": "Cosine" }
+  assert_true(@moon-qdrant.VectorParams::from_json(negative) is None)
+  let valid : Json = { "size": 4, "distance": "Cosine" }
+  match @moon-qdrant.VectorParams::from_json(valid) {
+    Some(v) => assert_true(v.size == 4)
+    None => fail("expected valid vector params")
+  }
+}
+
+///|
+test "peer_id_to_json rejects non-decimal text instead of injecting JSON" {
+  let malformed = try {
+    let _ = @moon-qdrant.peer_id_to_json("abc")
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(malformed)
+  let injected = try {
+    let _ = @moon-qdrant.peer_id_to_json("1, \"injected\": 99")
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(injected)
+  let empty = try {
+    let _ = @moon-qdrant.peer_id_to_json("")
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(empty)
+  // Valid u64 text above Int64::max is still emitted verbatim.
+  let big = @moon-qdrant.peer_id_to_json("18446744073709551615")
+  assert_true(big.stringify() == "18446744073709551615")
 }

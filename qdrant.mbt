@@ -58,12 +58,20 @@ pub fn QdrantClient::new(
   } else {
     base_url
   }
-  let total = timeout_ms * 12
-  let http = @mttp.client(
-    base_url=base,
-    timeout_ms~,
-    total_ms=if total > 120_000 { total } else { 120_000 },
-  )
+  // Multiply in Int64: an Int32 `timeout_ms * 12` overflows for large
+  // timeouts and would silently shrink the total budget below the per-attempt
+  // timeout, making every request expire. Cap at the Int32 limit mttp takes.
+  let total = timeout_ms.to_int64() * 12L
+  let total_ms = if total > 120_000L {
+    if total > 2_147_483_647L {
+      2_147_483_647
+    } else {
+      total.to_int()
+    }
+  } else {
+    120_000
+  }
+  let http = @mttp.client(base_url=base, timeout_ms~, total_ms~)
   { base_url: base, api_key, http, }
 }
 
@@ -142,8 +150,10 @@ fn is_unreserved(c : UInt16) -> Bool {
   (n >= 97 && n <= 122) ||
   c == '-' ||
   c == '_' ||
-  c == '.' ||
   c == '~'
+  // '.' is RFC 3986 unreserved, but a literal '.' or '..' path segment is
+  // normalised away by URL parsers (mttp performs remove_dot_segments).
+  // Percent-encoding it keeps collection names like ".." addressable.
 }
 
 ///|
@@ -328,7 +338,7 @@ async fn QdrantClient::request_json(
 /// failures (server not reachable) also report unhealthy instead of raising.
 pub async fn QdrantClient::health(self : QdrantClient) -> Bool {
   let code = self.send_status(Get, "/healthz", None) catch { _ => return false }
-  code == 200
+  code >= 200 && code < 300
 }
 
 ///|
@@ -393,7 +403,10 @@ pub async fn QdrantClient::collection_exists(
   name : String,
 ) -> Bool {
   let path = "/collections/" + url_encode(name)
-  let (code, _) = self.send(Get, path, None)
+  // A 404 may carry an empty or non-JSON body behind a proxy. Use the
+  // status-only sender so the documented "false on 404" contract holds
+  // regardless of the body, and still fail loudly on other codes.
+  let code = self.send_status(Get, path, None)
   if code >= 200 && code < 300 {
     true
   } else if code == 404 {
@@ -528,14 +541,31 @@ pub async fn QdrantClient::get_point(
     with_payload.to_string() +
     "&with_vector=" +
     with_vector.to_string()
-  let (code, json) = self.send(Get, path, None)
+  let (code, text) = self.send_raw(Get, path, None)
+  if code == 404 {
+    // Do not parse a 404 body: proxies and gateways often answer with an
+    // empty or plain-text body, but the contract is simply "no point".
+    return None
+  }
+  let json = @json.parse(text) catch {
+    err =>
+      raise Failure(
+        "invalid JSON in Qdrant response (HTTP " +
+        code.to_string() +
+        " on " +
+        path +
+        "): " +
+        err.to_string() +
+        " (raw: " +
+        json_preview(text) +
+        ")",
+      )
+  }
   if code >= 200 && code < 300 {
     match parse_result(json) {
       Some(result) => PointStruct::from_json(result)
       None => None
     }
-  } else if code == 404 {
-    None
   } else {
     raise Failure(
       "Qdrant API error " + code.to_string() + ": " + json.stringify(),
@@ -1485,7 +1515,7 @@ pub fn collection_cluster_op_body(
   peer_id~ : String? = None,
   from_peer_id~ : String? = None,
   to_peer_id~ : String? = None,
-) -> Json {
+) -> Json raise {
   let params : Map[String, Json] = Map([])
   params["shard_id"] = int64_to_json(shard_id)
   match peer_id {

@@ -64,7 +64,11 @@ pub fn VectorParams::to_json(self : VectorParams) -> Json {
 pub fn VectorParams::from_json(json : Json) -> VectorParams? {
   guard json is Object(members) else { return None }
   let size = match members.get("size") {
-    Some(Number(n, ..)) => n.to_int()
+    Some(num) =>
+      match int64_of_json(num) {
+        Some(v) if v >= 0L && v <= 2147483647L => v.to_int()
+        _ => return None
+      }
     _ => return None
   }
   let distance = match members.get("distance") {
@@ -1249,6 +1253,12 @@ pub fn parse_int64(s : String) -> Int64? {
       return None
     }
     let digit = (c.to_int() - 48).to_int64()
+    // Int64::min has an absolute value one larger than Int64::max, so the
+    // accumulator cannot hold 2^63 itself. Handle that single valid value
+    // before the generic overflow check below.
+    if neg && i == s.length() - 1 && acc == 922337203685477580L && digit == 8L {
+      return Some(-9223372036854775808L)
+    }
     // Refuse values above Int64::max instead of wrapping silently: a Qdrant
     // point id or count larger than 2^63-1 cannot be represented here, and
     // returning a wrapped negative id would make later reads/deletes target
@@ -1276,7 +1286,19 @@ pub fn int64_of_json(json : Json) -> Int64? {
     Number(n, repr~) =>
       match repr {
         Some(s) => parse_int64(s)
-        None => Some(n.to_int64())
+        None =>
+          // Double::to_int64 saturates instead of failing on values outside
+          // the Int64 range. A JSON exponent such as 1e19 has no `repr`, so
+          // check the range before converting; otherwise a peer/point id
+          // would silently become Int64::max or Int64::min.
+          if n.is_finite() &&
+            n >= -9223372036854775808.0 &&
+            n < 9223372036854775808.0 &&
+            n == n.floor() {
+            Some(n.to_int64())
+          } else {
+            None
+          }
       }
     _ => None
   }
@@ -1303,7 +1325,15 @@ pub fn u64_text_of_json(json : Json) -> String? {
     Number(n, repr~) =>
       match repr {
         Some(s) => Some(s)
-        None => Some(n.to_int64().to_string())
+        None =>
+          // Same saturation risk as int64_of_json: an exponent literal has
+          // no exact decimal text to recover, so reject out-of-range values
+          // instead of returning a wrong peer id.
+          if n.is_finite() && n >= 0.0 && n < 9223372036854775808.0 {
+            Some(n.to_int64().to_string())
+          } else {
+            None
+          }
       }
     _ => None
   }
@@ -1330,7 +1360,20 @@ fn double_of_decimal(s : String) -> Double {
 /// identical to the original u64 id even when the in-memory double is only
 /// approximate (ids above 2^53) or unrepresentable as Int64 (above
 /// `Int64::max`, which roughly half of random u64 peer ids are).
-pub fn peer_id_to_json(text : String) -> Json {
+pub fn peer_id_to_json(text : String) -> Json raise {
+  // `repr` is written to the wire verbatim. Without validation a peer id
+  // like `1, "injected": 99` would inject extra object members, and `abc`
+  // would produce malformed JSON. A Qdrant peer id is an unsigned decimal
+  // integer, so require at least one digit and digits only.
+  if text.is_empty() {
+    raise Failure("peer_id_to_json: empty peer id")
+  }
+  for i in 0..<text.length() {
+    let c = text[i]
+    if c < '0' || c > '9' {
+      raise Failure("peer_id_to_json: peer id must be decimal digits")
+    }
+  }
   Json::number(double_of_decimal(text), repr=text)
 }
 

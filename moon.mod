@@ -11,7 +11,7 @@
 
 name = "yuzhiblue/moon-qdrant"
 
-version = "0.8.3"
+version = "0.8.4"
 
 readme = "README.md"
 

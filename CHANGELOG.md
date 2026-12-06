@@ -4,6 +4,42 @@ All notable changes to moon-qdrant are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.4] - 2026-12-06
+
+### Fixed
+
+- **Exponent-form JSON numbers outside the Int64 range are no longer
+  silently saturated.** `int64_of_json("1e19")` used to return
+  `Int64::max` because `Double::to_int64` clamps instead of failing; it now
+  returns `None` (including exactly 2^63, which rounds to the same `Double`).
+  `u64_text_of_json` applies the same guard, so a peer id can no longer be
+  rewritten to a different node. `parse_int64` now accepts `Int64::min` while
+  still rejecting larger magnitudes.
+- **`peer_id_to_json` rejects non-decimal text.** A peer id such as
+  `abc` produced invalid JSON and `1, "injected": 99` injected extra members
+  into cluster operation bodies because `repr` was written to the wire
+  verbatim. The function (and `collection_cluster_op_body`) now raises on
+  invalid input.
+- **`collection_exists` and `get_point` handle a 404 with an empty or
+  non-JSON body.** They now inspect the status without parsing a body that
+  may not exist, so the documented `false` / `None` contract holds behind
+  proxies and gateways.
+- **`url_encode` percent-encodes `.`**. A collection named `..` used to be
+  normalised away by the URL parser and hit the wrong endpoint.
+- **`QdrantClient::new` no longer overflows `timeout_ms * 12`** for large
+  timeouts; the total budget is computed in `Int64` and capped to what mttp
+  accepts.
+- **`health()` accepts any 2xx status**, not only 200.
+- **`VectorParams::from_json` rejects fractional and negative sizes** instead
+  of truncating `4.9` to `4`.
+
+### Added
+
+- Five regression tests for integer range boundaries, fractional sizes, peer
+  id injection, dot-segment URL encoding and `Int64::min` parsing
+  (100 unit tests total). The 404-body and timeout fixes are covered by the
+  real-Qdrant integration workflow rather than unit tests.
+
 ## [0.8.3] - 2026-12-06
 
 ### Fixed

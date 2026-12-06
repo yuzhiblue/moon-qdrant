@@ -9,7 +9,7 @@ import {
 // Values
 pub fn chunk_points(Array[PointStruct], Int32) -> Array[Array[PointStruct]] raise
 
-pub fn collection_cluster_op_body(String, Int64, peer_id? : String?, from_peer_id? : String?, to_peer_id? : String?) -> @json.Json
+pub fn collection_cluster_op_body(String, Int64, peer_id? : String?, from_peer_id? : String?, to_peer_id? : String?) -> @json.Json raise
 
 pub fn count_request_body(Filter?, Bool) -> @json.Json
 
@@ -43,7 +43,7 @@ pub fn parse_search_result(@json.Json) -> Array[ScoredPoint]?
 
 pub fn parse_snapshots(@json.Json) -> Array[SnapshotInfo]?
 
-pub fn peer_id_to_json(String) -> @json.Json
+pub fn peer_id_to_json(String) -> @json.Json raise
 
 pub fn point_ids_to_json(Array[Int64]) -> @json.Json
 
